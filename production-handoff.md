@@ -21,8 +21,11 @@
 DATABASE_URL=
 JWT_SECRET=
 ALLOWED_ORIGINS=https://your-domain.example
-BUILT_IN_FORGE_API_URL=
-BUILT_IN_FORGE_API_KEY=
+
+# الذكاء الاصطناعي المباشر (اختياري — اختر OpenAI أو Gemini)
+OPENAI_API_KEY=
+GEMINI_API_KEY=
+LLM_MODEL=
 
 # Stripe — مطلوبة لتفعيل الدفع الفعلي
 AIN_STRIPE_SECRET_KEY=sk_test_...

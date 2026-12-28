@@ -204,16 +204,61 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const resolveApiUrl = () =>
-  ENV.forgeApiUrl && ENV.forgeApiUrl.trim().length > 0
-    ? `${ENV.forgeApiUrl.replace(/\/$/, "")}/v1/chat/completions`
-    : "https://forge.manus.im/v1/chat/completions";
-
-const assertApiKey = () => {
-  if (!ENV.forgeApiKey) {
-    throw new Error("OPENAI_API_KEY is not configured");
-  }
+export type ResolvedLlmConfig = {
+  provider: "openai" | "gemini" | "custom";
+  chatUrl: string;
+  modelsUrl: string;
+  apiKey: string;
+  defaultModel: string;
 };
+
+export function resolveLlmConfig(
+  env: Record<string, string | undefined> = process.env,
+): ResolvedLlmConfig {
+  const customUrl = (env.LLM_API_URL ?? ENV.llmApiUrl).trim();
+  const openaiKey = (env.OPENAI_API_KEY ?? ENV.openaiApiKey).trim();
+  const geminiKey = (env.GEMINI_API_KEY ?? ENV.geminiApiKey).trim();
+  const configuredModel = (env.LLM_MODEL ?? ENV.llmModel).trim();
+
+  if (customUrl) {
+    const apiKey = openaiKey || geminiKey;
+    if (!apiKey) {
+      throw new Error("Configure OPENAI_API_KEY or GEMINI_API_KEY when LLM_API_URL is set");
+    }
+    const base = customUrl.replace(/\/$/, "");
+    return {
+      provider: "custom",
+      chatUrl: base.endsWith("/chat/completions") ? base : `${base}/v1/chat/completions`,
+      modelsUrl: base.endsWith("/chat/completions")
+        ? base.replace(/\/chat\/completions$/, "/models")
+        : `${base}/v1/models`,
+      apiKey,
+      defaultModel: configuredModel || "gpt-4o-mini",
+    };
+  }
+
+  if (openaiKey) {
+    return {
+      provider: "openai",
+      chatUrl: "https://api.openai.com/v1/chat/completions",
+      modelsUrl: "https://api.openai.com/v1/models",
+      apiKey: openaiKey,
+      defaultModel: configuredModel || "gpt-4o-mini",
+    };
+  }
+
+  if (geminiKey) {
+    return {
+      provider: "gemini",
+      chatUrl: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      modelsUrl: "https://generativelanguage.googleapis.com/v1beta/openai/models",
+      apiKey: geminiKey,
+      defaultModel: configuredModel || "gemini-2.5-flash",
+    };
+  }
+
+  throw new Error("No AI provider key configured: set OPENAI_API_KEY or GEMINI_API_KEY");
+}
 
 const normalizeResponseFormat = ({
   responseFormat,
@@ -271,17 +316,12 @@ const parseRetryAfter = (value: string | null): number | undefined => {
   return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
 };
 
-// Equal-jitter exponential backoff. The cap/2 floor guarantees a minimum delay so a
-// misbehaving caller loop slows down instead of hammering the upstream while it keeps
-// returning errors.
 const computeBackoffDelay = (attempt: number, retryAfterMs?: number): number => {
   const cap = Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, RETRY_MAX_DELAY_MS);
   const jittered = cap / 2 + Math.random() * (cap / 2);
   return Math.min(Math.max(jittered, retryAfterMs ?? 0), RETRY_MAX_DELAY_MS);
 };
 
-// Retries non-2xx responses and network errors with exponential backoff, then returns
-// the final Response so callers keep their existing error handling.
 const fetchWithBackoff = async (url: string, init: FetchInit): Promise<Response> => {
   let lastError: unknown;
 
@@ -318,7 +358,7 @@ const fetchWithBackoff = async (url: string, init: FetchInit): Promise<Response>
 };
 
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
-  assertApiKey();
+  const llm = resolveLlmConfig();
 
   const {
     messages,
@@ -337,12 +377,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
   } = params;
 
   const payload: Record<string, unknown> = {
+    model: model || llm.defaultModel,
     messages: messages.map(normalizeMessage),
   };
-
-  if (model) {
-    payload.model = model;
-  }
 
   if (tools && tools.length > 0) {
     payload.tools = tools;
@@ -376,11 +413,11 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
-  const response = await fetchWithBackoff(resolveApiUrl(), {
+  const response = await fetchWithBackoff(llm.chatUrl, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${ENV.forgeApiKey}`,
+      authorization: `Bearer ${llm.apiKey}`,
     },
     body: JSON.stringify(payload),
   });
@@ -406,15 +443,10 @@ export type ModelsResponse = {
 };
 
 export async function listLLMModels(): Promise<ModelsResponse> {
-  assertApiKey();
+  const llm = resolveLlmConfig();
 
-  const url =
-    ENV.forgeApiUrl && ENV.forgeApiUrl.trim().length > 0
-      ? `${ENV.forgeApiUrl.replace(/\/$/, "")}/v1/models`
-      : "https://forge.manus.im/v1/models";
-
-  const response = await fetchWithBackoff(url, {
-    headers: { authorization: `Bearer ${ENV.forgeApiKey}` },
+  const response = await fetchWithBackoff(llm.modelsUrl, {
+    headers: { authorization: `Bearer ${llm.apiKey}` },
   });
 
   if (!response.ok) {

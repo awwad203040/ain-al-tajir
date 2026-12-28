@@ -92,7 +92,6 @@ async function createRecommendationNarrative({ productQuery, goal, sourceCount, 
   const fallback = fallbackRecommendationNarrative({ goal, sourceCount, preliminary, variancePercent, floorApplied });
   try {
     const response = await invokeLLM({
-      model: "gpt-5-mini",
       maxTokens: 300,
       messages: [
         { role: "system", content: "أنت مساعد تسعير للتاجر السعودي. اشرح أرقامًا محسوبة مسبقًا فقط. لا تتصفح الويب ولا تذكر أسعارًا أو مواقع أو مواصفات غير واردة. اكتب العربية بوضوح وباختصار." },

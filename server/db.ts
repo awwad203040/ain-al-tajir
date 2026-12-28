@@ -59,7 +59,6 @@ import { canCancelBranchTransfer, canReceiveBranchTransfer, canSendFromBalance, 
 import { canApproveInventoryCount, canSubmitInventoryCount, canTransitionReplenishment, normalizeCountLines, normalizeReorderRule, replenishmentAuditTransition, shouldCreateReplenishment, suggestedReplenishmentQuantity, varianceForCount, type InventoryCountStatus, type ReplenishmentStatus } from "../shared/inventory-operations";
 import { branchTransferCancellationNotificationCopy } from "../shared/branch-transfer-cancellation-notification";
 import { inventoryReplenishmentNotificationCopy, inventoryReplenishmentStatusNotificationCopy } from "../shared/inventory-replenishment-notification";
-import { ENV } from "./_core/env";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -113,9 +112,6 @@ export async function upsertUser(user: InsertUser): Promise<void> {
     if (user.role !== undefined) {
       values.role = user.role;
       updateSet.role = user.role;
-    } else if (user.openId === ENV.ownerOpenId) {
-      values.role = "admin";
-      updateSet.role = "admin";
     }
 
     if (!values.lastSignedIn) {

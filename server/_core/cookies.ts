@@ -21,26 +21,23 @@ function isSecureRequest(req: Request) {
 
 /**
  * Extract parent domain for cookie sharing across subdomains.
- * e.g., "3000-xxx.manuspre.computer" -> ".manuspre.computer"
- * This allows cookies set by 3000-xxx to be read by 8081-xxx
+ * e.g., "api.ainaltajir.sa" -> ".ainaltajir.sa"
  */
-function getParentDomain(hostname: string): string | undefined {
-  // Don't set domain for localhost or IP addresses
-  if (LOCAL_HOSTS.has(hostname) || isIpAddress(hostname)) {
+function getParentDomain(hostname: string | undefined): string | undefined {
+  // Don't set domain for missing hostnames, localhost, or IP addresses
+  if (!hostname || LOCAL_HOSTS.has(hostname) || isIpAddress(hostname)) {
     return undefined;
   }
 
   // Split hostname into parts
   const parts = hostname.split(".");
 
-  // Need at least 3 parts for a subdomain (e.g., "3000-xxx.manuspre.computer")
-  // For "manuspre.computer", we can't set a parent domain
+  // Need at least 3 parts for a subdomain (e.g., "api.ainaltajir.sa")
   if (parts.length < 3) {
     return undefined;
   }
 
-  // Return parent domain with leading dot (e.g., ".manuspre.computer")
-  // This allows cookie to be shared across all subdomains
+  // Return parent domain with leading dot (e.g., ".ainaltajir.sa")
   return "." + parts.slice(-2).join(".");
 }
 

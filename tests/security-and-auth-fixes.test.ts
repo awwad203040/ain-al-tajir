@@ -19,22 +19,28 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("@/constants/oauth", () => ({
-  SESSION_TOKEN_KEY: "app_session_token",
-  USER_INFO_KEY: "manus-runtime-user-info",
+  SESSION_TOKEN_KEY: "ain_altajir_session_token",
+  USER_INFO_KEY: "ain_altajir_user_info",
 }));
 
 import { isAllowedCorsOrigin } from "../server/_core/cors";
 import type { TrpcContext } from "../server/_core/context";
+import { resolveLlmConfig } from "../server/_core/llm";
+import { notifyOwner } from "../server/_core/notification";
 import { hashPassword, verifyPassword } from "../server/_core/password";
 import { sdk } from "../server/_core/sdk";
-import { isSafeStorageKey } from "../server/_core/storageProxy";
 import { resolvePaymentBaseUrl } from "../server/payments/stripe";
 import { appRouter } from "../server/routers";
 import { isLocalTrialPayloadActive, isOfflineLocalUser } from "../lib/local-account";
 
-describe("security, auth, and payment fixes", () => {
+describe("security, auth, standalone AI, and payment fixes", () => {
   afterEach(() => {
     delete process.env.JWT_SECRET;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.LLM_API_URL;
+    delete process.env.LLM_MODEL;
+    delete process.env.OWNER_ALERT_WEBHOOK_URL;
   });
 
   it("hashes and verifies passwords securely with unique per-password salts", async () => {
@@ -100,13 +106,31 @@ describe("security, auth, and payment fixes", () => {
     expect(isAllowedCorsOrigin("https://evil.example.com", devEnv)).toBe(false);
   });
 
-  it("blocks path traversal and malformed keys in storageProxy", () => {
-    expect(isSafeStorageKey("uploads/invoice-2026.pdf")).toBe(true);
-    expect(isSafeStorageKey("../secrets.env")).toBe(false);
-    expect(isSafeStorageKey("uploads/../../etc/passwd")).toBe(false);
-    expect(isSafeStorageKey("/leading/slash.png")).toBe(false);
-    expect(isSafeStorageKey("bad\\path.png")).toBe(false);
-    expect(isSafeStorageKey("")).toBe(false);
+  it("resolves direct OpenAI, Gemini, and custom AI providers without Manus/Forge", () => {
+    expect(() => resolveLlmConfig({})).toThrow("OPENAI_API_KEY or GEMINI_API_KEY");
+
+    const openai = resolveLlmConfig({ OPENAI_API_KEY: "sk-test-openai" });
+    expect(openai.provider).toBe("openai");
+    expect(openai.chatUrl).toBe("https://api.openai.com/v1/chat/completions");
+    expect(openai.defaultModel).toBe("gpt-4o-mini");
+
+    const gemini = resolveLlmConfig({ GEMINI_API_KEY: "AIza-test-gemini" });
+    expect(gemini.provider).toBe("gemini");
+    expect(gemini.chatUrl).toBe("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    expect(gemini.defaultModel).toBe("gemini-2.5-flash");
+
+    const custom = resolveLlmConfig({
+      LLM_API_URL: "https://llm.ainaltajir.sa",
+      OPENAI_API_KEY: "sk-custom",
+      LLM_MODEL: "custom-model",
+    });
+    expect(custom.provider).toBe("custom");
+    expect(custom.chatUrl).toBe("https://llm.ainaltajir.sa/v1/chat/completions");
+    expect(custom.defaultModel).toBe("custom-model");
+  });
+
+  it("returns false cleanly from notifyOwner when no webhook is configured", async () => {
+    expect(await notifyOwner({ title: "Test", content: "Body" })).toBe(false);
   });
 
   it("normalizes PAYMENT_RETURN_URL to the app origin for Stripe redirects", () => {
