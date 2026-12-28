@@ -24,10 +24,12 @@ vi.mock("@/constants/oauth", () => ({
 }));
 
 import { isAllowedCorsOrigin } from "../server/_core/cors";
+import type { TrpcContext } from "../server/_core/context";
 import { hashPassword, verifyPassword } from "../server/_core/password";
 import { sdk } from "../server/_core/sdk";
 import { isSafeStorageKey } from "../server/_core/storageProxy";
 import { resolvePaymentBaseUrl } from "../server/payments/stripe";
+import { appRouter } from "../server/routers";
 import { isLocalTrialPayloadActive, isOfflineLocalUser } from "../lib/local-account";
 
 describe("security, auth, and payment fixes", () => {
@@ -45,6 +47,40 @@ describe("security, auth, and payment fixes", () => {
     expect(await verifyPassword("WrongPass#2026", hashA)).toBe(false);
     expect(await verifyPassword("StrongPass#2026", null)).toBe(false);
     expect(await verifyPassword("StrongPass#2026", "corrupted-hash")).toBe(false);
+  });
+
+  it("strips passwordHash from auth.me and validates current password in auth.changePassword", async () => {
+    const hashed = await hashPassword("OriginalPass#2026");
+    const baseCtx = (passwordHash: string | null): TrpcContext => ({
+      user: {
+        id: 42,
+        openId: "local_test_user",
+        name: "Test Merchant",
+        email: "merchant@example.sa",
+        passwordHash,
+        loginMethod: "email",
+        role: "user",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        lastSignedIn: new Date(),
+      },
+      req: { protocol: "https", headers: {} } as TrpcContext["req"],
+      res: {} as TrpcContext["res"],
+    });
+
+    const caller = appRouter.createCaller(baseCtx(hashed));
+    const me = await caller.auth.me();
+    expect(me).not.toBeNull();
+    expect("passwordHash" in (me as Record<string, unknown>)).toBe(false);
+
+    await expect(
+      caller.auth.changePassword({ currentPassword: "WrongPassword1", newPassword: "NewStrongPass#2026" }),
+    ).rejects.toThrow("Current password is incorrect");
+
+    const oauthCaller = appRouter.createCaller(baseCtx(null));
+    await expect(
+      oauthCaller.auth.changePassword({ currentPassword: "AnyPassword1", newPassword: "NewStrongPass#2026" }),
+    ).rejects.toThrow("Password login is not enabled");
   });
 
   it("enforces an explicit CORS origin allowlist and blocks arbitrary origins", () => {

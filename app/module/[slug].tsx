@@ -1,6 +1,6 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useEffect, useState } from "react";
 
 import { AppHeader, PrimaryButton, StatusPill } from "@/components/app-ui";
@@ -11,6 +11,7 @@ import { StoreIntegrationsPanel } from "@/components/store-integrations-panel";
 import { useApp } from "@/lib/app-context";
 import { branchPerformance, moduleContent, type ModuleSlug } from "@/lib/demo-data";
 import { haptic } from "@/lib/haptics";
+import { isOfflineLocalUser } from "@/lib/local-account";
 import { useAuth } from "@/hooks/use-auth";
 import { trpc } from "@/lib/trpc";
 import { clearTrialReminderSchedule, getTrialReminderPreference, scheduleTrialReminders, setTrialReminderPreference } from "@/lib/trial-notifications";
@@ -66,9 +67,15 @@ export default function ModuleScreen() {
 
 function ModuleScreenContent({ slug }: { slug: ModuleSlug }) {
   const { t, isRTL, language, setLanguage, tasks, toggleTask } = useApp();
-  const { isAuthenticated } = useAuth();
-  const account = trpc.access.status.useQuery(undefined, { enabled: slug === "settings" && isAuthenticated, retry: false, staleTime: 30_000 });
+  const { user, isAuthenticated, logout } = useAuth();
+  const isOfflineSession = isOfflineLocalUser(user);
+  const account = trpc.access.status.useQuery(undefined, { enabled: slug === "settings" && isAuthenticated && !isOfflineSession, retry: false, staleTime: 30_000 });
+  const changePasswordMutation = trpc.auth.changePassword.useMutation();
   const [trialRemindersEnabled, setTrialRemindersEnabled] = useState(true);
+  const [passwordFormOpen, setPasswordFormOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
   const module = moduleContent[slug];
   const activities = ACTIVITY[slug];
 
@@ -83,6 +90,61 @@ function ModuleScreenContent({ slug }: { slug: ModuleSlug }) {
       await scheduleTrialReminders(account.data.profile.trialEndsAt, language);
     } else if (!enabled) {
       await clearTrialReminderSchedule();
+    }
+  };
+
+  const performLogout = async () => {
+    setSigningOut(true);
+    try {
+      await logout();
+      haptic.success();
+      router.replace("/login" as never);
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const confirmLogout = () => {
+    haptic.light();
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      if (window.confirm(isRTL ? "هل تريد تسجيل الخروج من حسابك الحالي؟" : "Do you want to sign out of your current account?")) {
+        void performLogout();
+      }
+      return;
+    }
+    Alert.alert(
+      isRTL ? "تسجيل الخروج" : "Sign out",
+      isRTL ? "هل تريد تسجيل الخروج والعودة إلى شاشة الدخول؟" : "Do you want to sign out and return to the sign-in screen?",
+      [
+        { text: isRTL ? "إلغاء" : "Cancel", style: "cancel" },
+        { text: isRTL ? "تسجيل الخروج" : "Sign out", style: "destructive", onPress: () => void performLogout() },
+      ],
+    );
+  };
+
+  const submitPasswordChange = async () => {
+    if (!currentPassword || newPassword.length < 8) {
+      Alert.alert(
+        isRTL ? "تحقق من كلمة المرور" : "Check password",
+        isRTL ? "أدخل كلمة المرور الحالية وكلمة مرور جديدة من 8 أحرف على الأقل." : "Enter your current password and a new password of at least 8 characters.",
+      );
+      return;
+    }
+    try {
+      await changePasswordMutation.mutateAsync({ currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordFormOpen(false);
+      haptic.success();
+      Alert.alert(isRTL ? "تم التحديث" : "Updated", isRTL ? "تم تغيير كلمة المرور بنجاح." : "Your password was updated successfully.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      Alert.alert(
+        isRTL ? "تعذر تغيير كلمة المرور" : "Password update failed",
+        message.includes("incorrect")
+          ? (isRTL ? "كلمة المرور الحالية غير صحيحة." : "The current password is incorrect.")
+          : (isRTL ? "تعذر تحديث كلمة المرور حالياً. حاول مرة أخرى." : "Could not update the password right now. Please try again."),
+      );
     }
   };
 
@@ -111,6 +173,26 @@ function ModuleScreenContent({ slug }: { slug: ModuleSlug }) {
         {slug === "settings" ? (
           <View className="gap-4">
             <View className="rounded-3xl border border-border bg-surface p-4">
+              <View className={`flex-row items-center gap-3 ${isRTL ? "flex-row-reverse" : ""}`}>
+                <View className="h-12 w-12 items-center justify-center rounded-2xl bg-primary/10">
+                  <MaterialIcons name={isOfflineSession ? "explore" : "verified-user"} size={24} color="#0F766E" />
+                </View>
+                <View className="flex-1">
+                  <Text className={`text-base font-bold text-foreground ${isRTL ? "text-right" : "text-left"}`}>
+                    {user?.name || (isRTL ? "حساب التاجر" : "Merchant account")}
+                  </Text>
+                  <Text className={`mt-0.5 text-xs text-muted ${isRTL ? "text-right" : "text-left"}`}>
+                    {user?.email || (isRTL ? "بدون بريد مسجّل" : "No email linked")}
+                  </Text>
+                </View>
+                <StatusPill
+                  label={isOfflineSession ? (isRTL ? "تجريبي" : "Demo") : (isRTL ? "مسجّل" : "Active")}
+                  tone={isOfflineSession ? "warning" : "success"}
+                />
+              </View>
+            </View>
+
+            <View className="rounded-3xl border border-border bg-surface p-4">
               <Text className={`mb-3 text-sm font-bold text-foreground ${isRTL ? "text-right" : "text-left"}`}>{t("language")}</Text>
               <View className={`flex-row gap-2 ${isRTL ? "flex-row-reverse" : ""}`}>
                 {(["ar", "en"] as const).map((item) => (
@@ -130,15 +212,95 @@ function ModuleScreenContent({ slug }: { slug: ModuleSlug }) {
                 <Switch accessibilityLabel={isRTL ? "تفعيل تذكيرات انتهاء التجربة" : "Enable trial expiry reminders"} value={trialRemindersEnabled} onValueChange={(value) => void changeTrialReminderPreference(value)} trackColor={{ false: "#CBD8D5", true: "#9FCAC2" }} thumbColor={trialRemindersEnabled ? "#0F766E" : "#F4F7F6"} />
               </View>
             </View>
-            {[
-              { icon: "notifications-none", title: isRTL ? "إعدادات التنبيهات" : "Alert preferences" },
-              { icon: "shield", title: isRTL ? "الأمان وتسجيل الدخول" : "Security and sign-in" },
-              { icon: "currency-exchange", title: isRTL ? "العملة والضريبة" : "Currency and tax" },
-            ].map((item) => (
-              <Pressable key={item.title} style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}>
-                <View className={`flex-row items-center gap-3 ${isRTL ? "flex-row-reverse" : ""}`}><MaterialIcons name={item.icon as keyof typeof MaterialIcons.glyphMap} size={22} color="#0F766E" /><Text className={`flex-1 text-sm font-semibold text-foreground ${isRTL ? "text-right" : "text-left"}`}>{item.title}</Text><MaterialIcons name={isRTL ? "chevron-left" : "chevron-right"} size={21} color="#8AA09C" /></View>
-              </Pressable>
-            ))}
+
+            <Pressable accessibilityRole="button" onPress={() => router.push("/notifications" as never)} style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}>
+              <View className={`flex-row items-center gap-3 ${isRTL ? "flex-row-reverse" : ""}`}>
+                <MaterialIcons name="notifications-none" size={22} color="#0F766E" />
+                <Text className={`flex-1 text-sm font-semibold text-foreground ${isRTL ? "text-right" : "text-left"}`}>{isRTL ? "إعدادات التنبيهات" : "Alert preferences"}</Text>
+                <MaterialIcons name={isRTL ? "chevron-left" : "chevron-right"} size={21} color="#8AA09C" />
+              </View>
+            </Pressable>
+
+            <Pressable accessibilityRole="button" onPress={() => router.push("/module/subscription" as never)} style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}>
+              <View className={`flex-row items-center gap-3 ${isRTL ? "flex-row-reverse" : ""}`}>
+                <MaterialIcons name="workspace-premium" size={22} color="#0F766E" />
+                <Text className={`flex-1 text-sm font-semibold text-foreground ${isRTL ? "text-right" : "text-left"}`}>{isRTL ? "الاشتراك والفواتير" : "Subscription & billing"}</Text>
+                <MaterialIcons name={isRTL ? "chevron-left" : "chevron-right"} size={21} color="#8AA09C" />
+              </View>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                if (isOfflineSession) {
+                  Alert.alert(
+                    isRTL ? "الوضع التجريبي" : "Demo Mode",
+                    isRTL ? "تغيير كلمة المرور متاح للحسابات المسجّلة. سجّل الخروج ثم أنشئ حساباً جديداً." : "Password changes are available for registered accounts. Sign out to register a real account.",
+                  );
+                  return;
+                }
+                setPasswordFormOpen((open) => !open);
+              }}
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+            >
+              <View className={`flex-row items-center gap-3 ${isRTL ? "flex-row-reverse" : ""}`}>
+                <MaterialIcons name="shield" size={22} color="#0F766E" />
+                <Text className={`flex-1 text-sm font-semibold text-foreground ${isRTL ? "text-right" : "text-left"}`}>{isRTL ? "الأمان وتغيير كلمة المرور" : "Security & change password"}</Text>
+                <MaterialIcons name={passwordFormOpen ? "expand-less" : (isRTL ? "chevron-left" : "chevron-right")} size={21} color="#8AA09C" />
+              </View>
+            </Pressable>
+
+            {passwordFormOpen && !isOfflineSession ? (
+              <View className="gap-3 rounded-3xl border border-border bg-surface p-4">
+                <TextInput
+                  value={currentPassword}
+                  onChangeText={setCurrentPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  placeholder={isRTL ? "كلمة المرور الحالية" : "Current password"}
+                  placeholderTextColor="#8AA09C"
+                  style={[styles.passwordInput, isRTL ? styles.textRight : styles.textLeft]}
+                />
+                <TextInput
+                  value={newPassword}
+                  onChangeText={setNewPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  placeholder={isRTL ? "كلمة المرور الجديدة (8 أحرف على الأقل)" : "New password (min 8 chars)"}
+                  placeholderTextColor="#8AA09C"
+                  style={[styles.passwordInput, isRTL ? styles.textRight : styles.textLeft]}
+                />
+                <PrimaryButton
+                  label={changePasswordMutation.isPending ? (isRTL ? "جارٍ الحفظ…" : "Saving…") : (isRTL ? "تحديث كلمة المرور" : "Update password")}
+                  icon="lock-reset"
+                  onPress={() => void submitPasswordChange()}
+                />
+              </View>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => Alert.alert(isRTL ? "العملة والضريبة" : "Currency & VAT", isRTL ? "العملة المعتمدة: الريال السعودي (SAR — ر.س)\nضريبة القيمة المضافة الافتراضية: 15%" : "Default currency: Saudi Riyal (SAR)\nDefault VAT rate: 15%")}
+              style={({ pressed }) => [styles.settingRow, pressed && styles.pressed]}
+            >
+              <View className={`flex-row items-center gap-3 ${isRTL ? "flex-row-reverse" : ""}`}>
+                <MaterialIcons name="currency-exchange" size={22} color="#0F766E" />
+                <Text className={`flex-1 text-sm font-semibold text-foreground ${isRTL ? "text-right" : "text-left"}`}>{isRTL ? "العملة والضريبة (ر.س • 15%)" : "Currency & tax (SAR • 15%)"}</Text>
+                <MaterialIcons name={isRTL ? "chevron-left" : "chevron-right"} size={21} color="#8AA09C" />
+              </View>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              disabled={signingOut}
+              onPress={confirmLogout}
+              style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
+            >
+              <MaterialIcons name="logout" size={20} color="#C73737" />
+              <Text style={styles.logoutText}>
+                {signingOut ? (isRTL ? "جارٍ تسجيل الخروج…" : "Signing out…") : (isRTL ? "تسجيل الخروج" : "Sign out")}
+              </Text>
+            </Pressable>
           </View>
         ) : slug === "tasks" ? (
           <View className="gap-3">
@@ -184,5 +346,10 @@ const styles = StyleSheet.create({
   settingRow: { backgroundColor: "#FFFFFF", borderColor: "#DDE7E4", borderRadius: 18, borderWidth: 1, padding: 16 },
   languageChoice: { alignItems: "center", backgroundColor: "#F4F7F6", borderRadius: 14, flex: 1, justifyContent: "center", minHeight: 46 },
   languageChoiceActive: { backgroundColor: "#0F766E" },
+  passwordInput: { backgroundColor: "#F8FAF9", borderColor: "#DDE7E4", borderRadius: 14, borderWidth: 1, color: "#14201F", fontSize: 15, minHeight: 48, paddingHorizontal: 14 },
+  textRight: { textAlign: "right" },
+  textLeft: { textAlign: "left" },
+  logoutButton: { alignItems: "center", backgroundColor: "#FDECEC", borderColor: "#F3C1C1", borderRadius: 18, borderWidth: 1, flexDirection: "row", gap: 8, justifyContent: "center", marginTop: 6, minHeight: 52 },
+  logoutText: { color: "#C73737", fontSize: 15, fontWeight: "700" },
   pressed: { opacity: 0.72 },
 });

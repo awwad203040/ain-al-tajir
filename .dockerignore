@@ -1,0 +1,14 @@
+node_modules
+.git
+.github
+.expo
+android
+ios
+dist
+tests
+*.apk
+*.aab
+.env
+.env.*
+!.env.example
+*.log

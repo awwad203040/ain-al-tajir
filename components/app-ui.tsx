@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "@/hooks/use-auth";
 import { useApp } from "@/lib/app-context";
 import { haptic } from "@/lib/haptics";
+import { isOfflineLocalUser } from "@/lib/local-account";
 import { trpc } from "@/lib/trpc";
 
 export function AppHeader({ title, subtitle, trailing }: { title: string; subtitle?: string; trailing?: ReactNode }) {
@@ -25,8 +26,36 @@ export function AppHeader({ title, subtitle, trailing }: { title: string; subtit
 
 export function TrialBanner({ compact = false }: { compact?: boolean }) {
   const { isRTL } = useApp();
-  const { isAuthenticated } = useAuth();
-  const account = trpc.access.status.useQuery(undefined, { enabled: isAuthenticated, retry: false, staleTime: 30_000 });
+  const { user, isAuthenticated } = useAuth();
+  const isOfflineSession = isOfflineLocalUser(user);
+  const account = trpc.access.status.useQuery(undefined, { enabled: isAuthenticated && !isOfflineSession, retry: false, staleTime: 30_000 });
+
+  if (isOfflineSession) {
+    return (
+      <View style={[styles.demoBanner, compact ? styles.demoBannerCompact : styles.demoBannerRegular]}>
+        <View className={`flex-row items-center gap-3 ${isRTL ? "flex-row-reverse" : ""}`}>
+          <View style={styles.demoIcon}>
+            <MaterialIcons name="explore" color="#FFFFFF" size={19} />
+          </View>
+          <View className="flex-1">
+            <Text className={`text-sm font-bold text-primary ${isRTL ? "text-right" : "text-left"}`}>
+              {isRTL ? "وضع التجربة المحلية (Demo Mode)" : "Local Demo Mode"}
+            </Text>
+            {!compact ? (
+              <Text className={`mt-0.5 text-xs leading-5 text-muted ${isRTL ? "text-right" : "text-left"}`}>
+                {isRTL ? "تتصفح التطبيق ببيانات تجريبية. سجّل حساباً فعلياً من الإعدادات لحفظ بيانات متجرك." : "You are browsing with sample data. Sign out from Settings to register a real store account."}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+        <Pressable accessibilityRole="button" onPress={() => router.push("/module/settings" as never)} style={({ pressed }) => [styles.demoUpgrade, pressed && styles.pressed]}>
+          <Text className="text-xs font-bold text-white">{isRTL ? "إعدادات الحساب" : "Account settings"}</Text>
+          <MaterialIcons name={isRTL ? "arrow-back" : "arrow-forward"} color="#FFFFFF" size={16} />
+        </Pressable>
+      </View>
+    );
+  }
+
   const trial = account.data?.access;
   if (trial?.kind !== "trial") return null;
   const urgency = trial.trialDaysRemaining <= 1 ? "urgent" : trial.trialDaysRemaining <= 3 ? "warning" : "normal";
@@ -60,7 +89,7 @@ export function TrialBanner({ compact = false }: { compact?: boolean }) {
 /** @deprecated استُبدل باسم TrialBanner؛ يُبقى هذا الاسم توافقًا مع الشاشات القائمة. */
 export const DemoBanner = TrialBanner;
 
-export function SectionTitle({ title, subtitle, action }: { title: string; subtitle?: string; action?: string }) {
+export function SectionTitle({ title, subtitle, action, onActionPress }: { title: string; subtitle?: string; action?: string; onActionPress?: () => void }) {
   const { isRTL } = useApp();
   return (
     <View className={`mb-3 flex-row items-end justify-between ${isRTL ? "flex-row-reverse" : ""}`}>
@@ -68,7 +97,15 @@ export function SectionTitle({ title, subtitle, action }: { title: string; subti
         <Text className={`text-lg font-bold text-foreground ${isRTL ? "text-right" : "text-left"}`}>{title}</Text>
         {subtitle ? <Text className={`mt-1 text-xs leading-5 text-muted ${isRTL ? "text-right" : "text-left"}`}>{subtitle}</Text> : null}
       </View>
-      {action ? <Text className="text-sm font-semibold text-primary">{action}</Text> : null}
+      {action ? (
+        onActionPress ? (
+          <Pressable accessibilityRole="button" onPress={onActionPress} style={({ pressed }) => pressed && styles.pressed}>
+            <Text className="text-sm font-semibold text-primary">{action}</Text>
+          </Pressable>
+        ) : (
+          <Text className="text-sm font-semibold text-primary">{action}</Text>
+        )
+      ) : null}
     </View>
   );
 }

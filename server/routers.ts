@@ -183,6 +183,23 @@ export const appRouter = router({
           user: sanitizePublicUser(user),
         };
       }),
+    changePassword: protectedProcedure
+      .input(z.object({
+        currentPassword: z.string().min(1).max(128),
+        newPassword: z.string().min(8).max(128),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        if (!ctx.user.passwordHash) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Password login is not enabled for this account" });
+        }
+        const valid = await verifyPassword(input.currentPassword, ctx.user.passwordHash);
+        if (!valid) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "Current password is incorrect" });
+        }
+        const newHash = await hashPassword(input.newPassword);
+        await db.updateUserPasswordHash(ctx.user.id, newHash);
+        return { success: true } as const;
+      }),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });

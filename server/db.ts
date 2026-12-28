@@ -174,6 +174,15 @@ export async function createLocalAuthUser(input: {
   return created;
 }
 
+export async function updateUserPasswordHash(userId: number, passwordHash: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db
+    .update(users)
+    .set({ passwordHash, updatedAt: new Date() })
+    .where(eq(users.id, userId));
+}
+
 export async function getSubscriptionByUserId(userId: number) {
   const db = await getDb();
   if (!db) return undefined;

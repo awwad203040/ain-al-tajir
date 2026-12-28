@@ -155,7 +155,11 @@ export default function DashboardScreen() {
           ))}
         </View>
 
-        <SectionTitle title={isRTL ? "أداء الفروع" : "Branch performance"} action={isRTL ? "المقارنة" : "Compare"} />
+        <SectionTitle
+          title={isRTL ? "أداء الفروع" : "Branch performance"}
+          action={isRTL ? "المقارنة" : "Compare"}
+          onActionPress={() => router.push("/branch-transfers" as never)}
+        />
         <View className="mb-3 rounded-3xl border border-border bg-surface px-4">
           {branchPerformance.map((branch, index) => (
             <View key={branch.id} className={`flex-row items-center gap-3 py-4 ${index < branchPerformance.length - 1 ? "border-b border-border" : ""} ${isRTL ? "flex-row-reverse" : ""}`}>
