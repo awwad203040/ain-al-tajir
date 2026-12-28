@@ -9,7 +9,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useApp } from "@/lib/app-context";
 import { haptic } from "@/lib/haptics";
 import { clearFreeRegistrationDraft, loadFreeRegistrationDraft } from "@/lib/free-registration";
-import { saveLocalMerchantProfile } from "@/lib/local-account";
+import { isOfflineLocalUser, saveLocalMerchantProfile } from "@/lib/local-account";
 import { trpc } from "@/lib/trpc";
 
 const SOURCES = [
@@ -25,20 +25,22 @@ const INITIAL_STORE: StoreDetails = { ownerName: "", ownerEmail: "", name: "", t
 
 export default function OnboardingScreen() {
   const { t, isRTL, language } = useApp();
-  const { isAuthenticated, loading } = useAuth();
+  const { user, isAuthenticated, loading } = useAuth();
+  const isOfflineSession = isOfflineLocalUser(user);
   const [step, setStep] = useState(1);
   const [source, setSource] = useState("later");
   const [store, setStore] = useState<StoreDetails>(INITIAL_STORE);
-  const account = trpc.access.status.useQuery(undefined, { enabled: isAuthenticated, retry: false });
+  const account = trpc.access.status.useQuery(undefined, { enabled: isAuthenticated && !isOfflineSession, retry: false });
   const startTrial = trpc.merchant.startTrial.useMutation();
 
   useEffect(() => {
     if (loading) return;
     if (!isAuthenticated) { router.replace("/login" as never); return; }
+    if (isOfflineSession) return;
     if (account.isLoading) return;
     const kind = account.data?.access.kind;
     if (kind === "trial" || kind === "paid") router.replace("/(tabs)/dashboard" as never);
-  }, [account.data?.access.kind, account.isLoading, isAuthenticated, loading]);
+  }, [account.data?.access.kind, account.isLoading, isAuthenticated, isOfflineSession, loading]);
 
   useEffect(() => {
     let active = true;
@@ -58,21 +60,31 @@ export default function OnboardingScreen() {
     }
     if (step < 3) { setStep((current) => current + 1); return; }
     if (startTrial.isPending) return;
-    try {
-      await startTrial.mutateAsync({ ownerName: store.ownerName.trim(), ownerEmail: store.ownerEmail.trim().toLowerCase(), storeName: store.name.trim(), businessType: store.type.trim(), city: store.city.trim(), branchCount: Number(store.branches), contactPhone: store.phone.trim(), taxNumber: store.taxNumber.trim() || undefined });
-    } catch {
-      // Fallback cleanly to local storage for mobile standalone
+    if (isOfflineSession) {
+      await saveLocalMerchantProfile({
+        ownerName: store.ownerName.trim(),
+        ownerEmail: store.ownerEmail.trim().toLowerCase(),
+        storeName: store.name.trim(),
+        businessType: store.type.trim(),
+        city: store.city.trim(),
+        branchCount: Number(store.branches),
+        contactPhone: store.phone.trim(),
+        taxNumber: store.taxNumber.trim() || undefined,
+      });
+    } else {
+      try {
+        await startTrial.mutateAsync({ ownerName: store.ownerName.trim(), ownerEmail: store.ownerEmail.trim().toLowerCase(), storeName: store.name.trim(), businessType: store.type.trim(), city: store.city.trim(), branchCount: Number(store.branches), contactPhone: store.phone.trim(), taxNumber: store.taxNumber.trim() || undefined });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        Alert.alert(
+          isRTL ? "تعذر حفظ ملف المتجر" : "Could not save store profile",
+          message.includes("already exists")
+            ? (isRTL ? "ملف المتجر مسجّل بالفعل لهذا الحساب." : "A store profile already exists for this account.")
+            : (isRTL ? "تعذر الاتصال بالخادم لحفظ ملف المتجر. يرجى إعادة المحاولة." : "Could not reach the server to save your store profile. Please try again."),
+        );
+        return;
+      }
     }
-    await saveLocalMerchantProfile({
-      ownerName: store.ownerName.trim(),
-      ownerEmail: store.ownerEmail.trim().toLowerCase(),
-      storeName: store.name.trim(),
-      businessType: store.type.trim(),
-      city: store.city.trim(),
-      branchCount: Number(store.branches),
-      contactPhone: store.phone.trim(),
-      taxNumber: store.taxNumber.trim() || undefined,
-    });
     await clearFreeRegistrationDraft();
     haptic.success();
     router.replace("/(tabs)/dashboard" as never);

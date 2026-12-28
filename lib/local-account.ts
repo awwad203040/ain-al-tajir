@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Auth from "./_core/auth";
+import { clearFreeRegistrationDraft } from "./free-registration";
 
 export const LOCAL_PROFILE_KEY = "ain-altajir-local-merchant-profile";
 export const LOCAL_TRIAL_KEY = "ain-altajir-local-trial-active";
@@ -19,21 +20,27 @@ export type LocalMerchantProfile = {
   trialEndsAt: string;
 };
 
+export function isOfflineLocalUser(user: { loginMethod?: string | null } | null | undefined): boolean {
+  return user?.loginMethod === "local" || user?.loginMethod === "demo";
+}
+
 export async function createLocalUserSession(input: {
   name: string;
   email: string;
   phone?: string;
+  loginMethod?: "local" | "demo";
 }): Promise<Auth.User> {
+  const loginMethod = input.loginMethod ?? "local";
   const user: Auth.User = {
     id: 1,
-    openId: "owner_local_" + Date.now(),
+    openId: `${loginMethod}_offline_${Date.now()}`,
     name: input.name,
     email: input.email,
-    loginMethod: "local",
+    loginMethod,
     lastSignedIn: new Date(),
   };
 
-  await Auth.setSessionToken("local_token_" + Date.now());
+  await Auth.setSessionToken(`${loginMethod}_token_${Date.now()}`);
   await Auth.setUserInfo(user);
 
   const now = new Date();
@@ -64,6 +71,7 @@ export async function ensureLocalUserSession(): Promise<Auth.User> {
     name: "تاجر عين التاجر",
     email: "owner@ain-altajir.sa",
     phone: "0500000000",
+    loginMethod: "local",
   });
 }
 
@@ -72,6 +80,7 @@ export async function loginAsDemoUser(): Promise<Auth.User> {
     name: "التاجر التجريبي",
     email: "demo@ain-altajir.sa",
     phone: "0555555555",
+    loginMethod: "demo",
   });
 
   const now = new Date();
@@ -137,16 +146,31 @@ export async function getLocalMerchantProfile(): Promise<LocalMerchantProfile | 
   }
 }
 
+export function isLocalTrialPayloadActive(raw: string | null | undefined, nowMs = Date.now()): boolean {
+  if (!raw) return false;
+  try {
+    const data = JSON.parse(raw) as { active?: unknown; trialEndsAt?: unknown };
+    if (data?.active !== true || typeof data.trialEndsAt !== "string") return false;
+    const endsAt = Date.parse(data.trialEndsAt);
+    return Number.isFinite(endsAt) && endsAt > nowMs;
+  } catch {
+    return false;
+  }
+}
+
 export async function checkLocalTrialAccess(): Promise<boolean> {
   try {
     const raw = await AsyncStorage.getItem(LOCAL_TRIAL_KEY);
-    if (!raw) return true;
-    const data = JSON.parse(raw);
-    if (data.trialEndsAt) {
-      return new Date(data.trialEndsAt).getTime() > Date.now();
-    }
-    return true;
+    return isLocalTrialPayloadActive(raw);
   } catch {
-    return true;
+    return false;
   }
+}
+
+export async function clearLocalAccountData(): Promise<void> {
+  await Promise.allSettled([
+    AsyncStorage.removeItem(LOCAL_PROFILE_KEY),
+    AsyncStorage.removeItem(LOCAL_TRIAL_KEY),
+    clearFreeRegistrationDraft(),
+  ]);
 }

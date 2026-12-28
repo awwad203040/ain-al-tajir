@@ -147,6 +147,33 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
+export async function createLocalAuthUser(input: {
+  openId: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const existing = await getUserByEmail(normalizedEmail);
+  if (existing) {
+    throw new Error("An account with this email already exists");
+  }
+  const now = new Date();
+  await db.insert(users).values({
+    openId: input.openId,
+    name: input.name.trim(),
+    email: normalizedEmail,
+    passwordHash: input.passwordHash,
+    loginMethod: "email",
+    lastSignedIn: now,
+  });
+  const created = await getUserByOpenId(input.openId);
+  if (!created) throw new Error("Failed to load created user");
+  return created;
+}
+
 export async function getSubscriptionByUserId(userId: number) {
   const db = await getDb();
   if (!db) return undefined;
@@ -768,7 +795,8 @@ export async function syncInventoryReplenishmentRequests(userId: number, branchI
       created.push({ ...active[0], currentQuantity: rule.currentQuantity, suggestedQuantity: suggestedReplenishmentQuantity(rule.currentQuantity, rule.targetQuantity), minimumQuantity: rule.minimumQuantity });
       continue;
     }
-    const result = await db.insert(inventoryReplenishmentRequests).values({ userId, branchId: rule.branchId, productKey: rule.productKey, productName: rule.productName, productSku: rule.productSku, currentQuantity: rule.currentQuantity, minimumQuantity: rule.minimumQuantity, suggestedQuantity: suggestedReplenishmentQuantity(rule.currentQuantity, rule.targetQuantity), status: "suggested", createdBy: userId });
+    const openLockKey = `${rule.branchId}:${rule.productKey}`;
+    const result = await db.insert(inventoryReplenishmentRequests).values({ userId, branchId: rule.branchId, productKey: rule.productKey, productName: rule.productName, productSku: rule.productSku, currentQuantity: rule.currentQuantity, minimumQuantity: rule.minimumQuantity, suggestedQuantity: suggestedReplenishmentQuantity(rule.currentQuantity, rule.targetQuantity), status: "suggested", openLockKey, createdBy: userId });
     const rows = await db.select().from(inventoryReplenishmentRequests).where(eq(inventoryReplenishmentRequests.id, Number(result[0].insertId))).limit(1);
     if (rows[0]) {
       created.push(rows[0]);
@@ -874,7 +902,8 @@ export async function transitionInventoryReplenishmentRequest(userId: number, re
     const now = new Date();
     const nextReceivedQuantity = receivedQuantity ?? request.receivedQuantity;
     if (!Number.isInteger(nextReceivedQuantity) || nextReceivedQuantity < 0 || nextReceivedQuantity > 1_000_000) throw new Error("Received quantity must be a valid non-negative number");
-    const result = await tx.update(inventoryReplenishmentRequests).set({ status: nextStatus, receivedQuantity: nextReceivedQuantity, reviewedBy, reviewedAt: now, updatedAt: now }).where(and(eq(inventoryReplenishmentRequests.id, requestId), eq(inventoryReplenishmentRequests.userId, userId), eq(inventoryReplenishmentRequests.status, request.status)));
+    const nextOpenLockKey = nextStatus === "closed" || nextStatus === "dismissed" ? null : `${request.branchId}:${request.productKey}`;
+    const result = await tx.update(inventoryReplenishmentRequests).set({ status: nextStatus, openLockKey: nextOpenLockKey, receivedQuantity: nextReceivedQuantity, reviewedBy, reviewedAt: now, updatedAt: now }).where(and(eq(inventoryReplenishmentRequests.id, requestId), eq(inventoryReplenishmentRequests.userId, userId), eq(inventoryReplenishmentRequests.status, request.status)));
     if (affectedRowsOf(result) !== 1) throw new Error("The replenishment request was already updated");
     const updatedRows = await tx.select().from(inventoryReplenishmentRequests).where(eq(inventoryReplenishmentRequests.id, requestId)).limit(1);
     const updated = updatedRows[0];

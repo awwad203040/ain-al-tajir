@@ -20,16 +20,14 @@
 ```env
 DATABASE_URL=
 JWT_SECRET=
-OAUTH_SERVER_URL=
-VITE_APP_ID=
-OWNER_OPEN_ID=
+ALLOWED_ORIGINS=https://your-domain.example
 BUILT_IN_FORGE_API_URL=
 BUILT_IN_FORGE_API_KEY=
 
 # Stripe — مطلوبة لتفعيل الدفع الفعلي
 AIN_STRIPE_SECRET_KEY=sk_test_...
 AIN_STRIPE_WEBHOOK_SECRET=whsec_...
-PAYMENT_RETURN_URL=https://your-domain.example/payment/return
+PAYMENT_RETURN_URL=https://your-domain.example
 ```
 
 ### تفعيل Stripe

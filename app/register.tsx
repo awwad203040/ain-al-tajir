@@ -5,19 +5,24 @@ import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleShee
 
 import { AppHeader, PrimaryButton } from "@/components/app-ui";
 import { ScreenContainer } from "@/components/screen-container";
+import { getApiBaseUrl } from "@/constants/oauth";
+import * as Auth from "@/lib/_core/auth";
 import { useApp } from "@/lib/app-context";
 import { haptic } from "@/lib/haptics";
 import { saveFreeRegistrationDraft, validateFreeRegistration } from "@/lib/free-registration";
-import { createLocalUserSession } from "@/lib/local-account";
+import { clearLocalAccountData, createLocalUserSession } from "@/lib/local-account";
+import { trpc } from "@/lib/trpc";
 
 export default function RegisterScreen() {
   const { isRTL } = useApp();
-  const [form, setForm] = useState({ ownerName: "", contactPhone: "", ownerEmail: "" });
+  const [form, setForm] = useState({ ownerName: "", contactPhone: "", ownerEmail: "", password: "" });
   const [starting, setStarting] = useState(false);
+  const registerMutation = trpc.auth.register.useMutation();
   const fields = [
-    { key: "ownerName", label: isRTL ? "اسم صاحب المتجر" : "Store owner name", icon: "person-outline", keyboard: "default" },
-    { key: "contactPhone", label: isRTL ? "رقم الجوال" : "Mobile number", icon: "phone-iphone", keyboard: "phone-pad" },
-    { key: "ownerEmail", label: isRTL ? "البريد الإلكتروني" : "Email address", icon: "alternate-email", keyboard: "email-address" },
+    { key: "ownerName", label: isRTL ? "اسم صاحب المتجر" : "Store owner name", icon: "person-outline", keyboard: "default", secure: false },
+    { key: "contactPhone", label: isRTL ? "رقم الجوال" : "Mobile number", icon: "phone-iphone", keyboard: "phone-pad", secure: false },
+    { key: "ownerEmail", label: isRTL ? "البريد الإلكتروني" : "Email address", icon: "alternate-email", keyboard: "email-address", secure: false },
+    { key: "password", label: isRTL ? "كلمة المرور (8 أحرف على الأقل)" : "Password (min 8 characters)", icon: "lock-outline", keyboard: "default", secure: true },
   ] as const;
 
   const begin = async () => {
@@ -26,18 +31,71 @@ export default function RegisterScreen() {
       const copy = invalid === "owner_name" ? (isRTL ? "أدخل اسمًا صحيحًا لصاحب المتجر." : "Enter a valid store-owner name.") : invalid === "owner_email" ? (isRTL ? "أدخل بريدًا إلكترونيًا صحيحًا." : "Enter a valid email address.") : (isRTL ? "أدخل رقم جوال صحيحًا." : "Enter a valid mobile number.");
       return Alert.alert(isRTL ? "تحقق من بياناتك" : "Check your details", copy);
     }
+    if (form.password.length < 8) {
+      return Alert.alert(
+        isRTL ? "كلمة المرور قصيرة" : "Password too short",
+        isRTL ? "أدخل كلمة مرور من 8 أحرف على الأقل." : "Enter a password of at least 8 characters.",
+      );
+    }
+
     setStarting(true);
     try {
-      await saveFreeRegistrationDraft(form);
-      await createLocalUserSession({
-        name: form.ownerName.trim(),
-        email: form.ownerEmail.trim().toLowerCase(),
-        phone: form.contactPhone.trim(),
+      await saveFreeRegistrationDraft({
+        ownerName: form.ownerName,
+        contactPhone: form.contactPhone,
+        ownerEmail: form.ownerEmail,
       });
+
+      const hasBackendConfigured = Platform.OS === "web" || Boolean(getApiBaseUrl());
+      if (hasBackendConfigured) {
+        const result = await registerMutation.mutateAsync({
+          name: form.ownerName.trim(),
+          email: form.ownerEmail.trim().toLowerCase(),
+          password: form.password,
+        });
+        await clearLocalAccountData();
+        await saveFreeRegistrationDraft({
+          ownerName: form.ownerName,
+          contactPhone: form.contactPhone,
+          ownerEmail: form.ownerEmail,
+        });
+        if (result.sessionToken) {
+          await Auth.setSessionToken(result.sessionToken);
+        }
+        if (result.user) {
+          await Auth.setUserInfo({
+            id: result.user.id,
+            openId: result.user.openId,
+            name: result.user.name,
+            email: result.user.email,
+            loginMethod: result.user.loginMethod,
+            lastSignedIn: new Date(result.user.lastSignedIn),
+          });
+        }
+      } else {
+        await createLocalUserSession({
+          name: form.ownerName.trim(),
+          email: form.ownerEmail.trim().toLowerCase(),
+          phone: form.contactPhone.trim(),
+          loginMethod: "local",
+        });
+      }
+
       haptic.success();
       router.replace("/onboarding" as never);
-    } catch {
-      Alert.alert(isRTL ? "تنبيه" : "Notice", isRTL ? "حدث خطأ غير متوقع، يرجى إعادة المحاولة." : "An unexpected error occurred, please try again.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.includes("already exists") || message.includes("CONFLICT")) {
+        Alert.alert(
+          isRTL ? "الحساب موجود مسبقاً" : "Account already exists",
+          isRTL ? "هذا البريد الإلكتروني مسجّل بالفعل. يرجى تسجيل الدخول بدلاً من ذلك." : "This email is already registered. Please sign in instead.",
+        );
+      } else {
+        Alert.alert(
+          isRTL ? "تعذر إنشاء الحساب" : "Registration failed",
+          isRTL ? "تعذر إكمال التسجيل حالياً. تحقق من الاتصال وأعد المحاولة." : "Could not complete registration right now. Check your connection and try again.",
+        );
+      }
     } finally { setStarting(false); }
   };
 
@@ -48,7 +106,7 @@ export default function RegisterScreen() {
           <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.backButton}>
             <MaterialIcons name={isRTL ? "arrow-forward" : "arrow-back"} size={22} color="#14201F" />
           </Pressable>
-          <AppHeader title={isRTL ? "سجّل للتجربة المجانية" : "Register for free use"} subtitle={isRTL ? "أدخل بياناتك أولًا، ثم سجّل دخولك بأمان لاستكمال بيانات المتجر وبدء 7 أيام مجانًا." : "Enter your details, then sign in securely to complete store details and start 7 days free."} />
+          <AppHeader title={isRTL ? "سجّل للتجربة المجانية" : "Register for free use"} subtitle={isRTL ? "أنشئ حسابك بكلمة مرور آمنة، ثم أكمل بيانات المتجر لبدء 7 أيام مجانًا." : "Create your account with a secure password, then complete store details to start 7 days free."} />
           <View className="gap-4">
             {fields.map((field) => (
               <View key={field.key}>
@@ -58,9 +116,10 @@ export default function RegisterScreen() {
                   <TextInput
                     value={form[field.key]}
                     onChangeText={(value) => setForm((current) => ({ ...current, [field.key]: value }))}
-                    autoCapitalize={field.key === "ownerEmail" ? "none" : "sentences"}
+                    autoCapitalize={field.key === "ownerEmail" || field.key === "password" ? "none" : "sentences"}
                     keyboardType={field.keyboard}
-                    returnKeyType={field.key === "ownerEmail" ? "done" : "next"}
+                    secureTextEntry={field.secure}
+                    returnKeyType={field.key === "password" ? "done" : "next"}
                     style={[styles.input, isRTL ? styles.textRight : styles.textLeft]}
                   />
                 </View>
@@ -69,7 +128,7 @@ export default function RegisterScreen() {
           </View>
           <View className="mt-6 rounded-2xl bg-primary/10 p-4"><View className={`flex-row items-start gap-3 ${isRTL ? "flex-row-reverse" : ""}`}><MaterialIcons name="event-available" size={21} color="#0F766E" /><Text className={`flex-1 text-xs leading-5 text-muted ${isRTL ? "text-right" : "text-left"}`}>{isRTL ? "لن تُطلب بطاقة. تحفظ هذه البيانات مع ملف متجرك وتبدأ الفترة المجانية بعد إكمال الإعداد." : "No card is required. These details are saved with your store profile and free use starts after setup."}</Text></View></View>
           <View className="mt-7">
-            <PrimaryButton label={starting ? (isRTL ? "جارٍ المتابعة…" : "Continuing…") : (isRTL ? "متابعة واستكمال إعداد المتجر" : "Continue to store setup")} onPress={() => void begin()} icon="arrow-forward" />
+            <PrimaryButton label={starting || registerMutation.isPending ? (isRTL ? "جارٍ المتابعة…" : "Continuing…") : (isRTL ? "متابعة واستكمال إعداد المتجر" : "Continue to store setup")} onPress={() => void begin()} icon="arrow-forward" />
             <Pressable accessibilityRole="button" onPress={() => { haptic.light(); router.replace("/login"); }} style={styles.loginLink}><Text className="text-sm font-semibold text-primary">{isRTL ? "لديك حساب؟ تسجيل الدخول" : "Already have an account? Sign in"}</Text></Pressable>
           </View>
         </ScrollView>

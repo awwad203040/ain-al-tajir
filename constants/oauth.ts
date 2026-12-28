@@ -1,20 +1,16 @@
 import * as Linking from "expo-linking";
 import * as ReactNative from "react-native";
 
-// Extract scheme from bundle ID (last segment timestamp, prefixed with "manus")
-// e.g., "space.manus.my.app.t20240115103045" -> "manus20240115103045"
-const bundleId = "com.app.mobile_app_project";
-const timestamp = bundleId.split(".").pop()?.replace(/^t/, "") ?? "";
-const schemeFromBundleId = `manus${timestamp}`;
+export const APP_DEEP_LINK_SCHEME = "ainaltajir";
 
 const env = {
-  portal: process.env.EXPO_PUBLIC_OAUTH_PORTAL_URL || "https://manus.im",
-  server: process.env.EXPO_PUBLIC_OAUTH_SERVER_URL || "https://api.manus.im",
-  appId: process.env.EXPO_PUBLIC_APP_ID || "ZqLP4Hp4heLnQ5Qv8pMj5b",
-  ownerId: process.env.EXPO_PUBLIC_OWNER_OPEN_ID || "NzzzKHspJv2F57DD8S7yXr",
-  ownerName: process.env.EXPO_PUBLIC_OWNER_NAME || "Moustafa mohamed",
+  portal: process.env.EXPO_PUBLIC_OAUTH_PORTAL_URL || "",
+  server: process.env.EXPO_PUBLIC_OAUTH_SERVER_URL || "",
+  appId: process.env.EXPO_PUBLIC_APP_ID || "",
+  ownerId: process.env.EXPO_PUBLIC_OWNER_OPEN_ID || "",
+  ownerName: process.env.EXPO_PUBLIC_OWNER_NAME || "",
   apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL || "",
-  deepLinkScheme: schemeFromBundleId,
+  deepLinkScheme: APP_DEEP_LINK_SCHEME,
 };
 
 export const OAUTH_PORTAL_URL = env.portal;

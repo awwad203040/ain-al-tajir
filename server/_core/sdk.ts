@@ -39,8 +39,13 @@ class OAuthService {
   }
 
   private decodeState(state: string): string {
-    const redirectUri = atob(state);
-    return redirectUri;
+    try {
+      const redirectUri = Buffer.from(state, "base64").toString("utf-8");
+      new URL(redirectUri);
+      return redirectUri;
+    } catch {
+      throw new Error("Invalid OAuth state parameter");
+    }
   }
 
   async getTokenByCode(code: string, state: string): Promise<ExchangeTokenResponse> {
@@ -136,12 +141,15 @@ class SDKServer {
   }
 
   private getSessionSecret() {
-    const secret = ENV.cookieSecret;
+    const secret = process.env.JWT_SECRET || ENV.cookieSecret;
+    if (!secret || secret.trim().length === 0) {
+      throw new Error("JWT_SECRET is not configured");
+    }
     return new TextEncoder().encode(secret);
   }
 
   /**
-   * Create a session token for a Manus user openId
+   * Create a session token for a user openId
    * @example
    * const sessionToken = await sdk.createSessionToken(userInfo.openId);
    */
@@ -152,7 +160,7 @@ class SDKServer {
     return this.signSession(
       {
         openId,
-        appId: ENV.appId,
+        appId: ENV.appId || "ain-al-tajir",
         name: options.name || "",
       },
       options,
@@ -193,7 +201,7 @@ class SDKServer {
       });
       const { openId, appId, name } = payload as Record<string, unknown>;
 
-      if (!isNonEmptyString(openId) || !isNonEmptyString(appId) || !isNonEmptyString(name)) {
+      if (!isNonEmptyString(openId) || typeof appId !== "string" || typeof name !== "string") {
         console.warn("[Auth] Session payload missing required fields");
         return null;
       }

@@ -115,17 +115,25 @@ export function registerPaymentWebhookRoutes(app: Express) {
     "/api/payments/stripe/webhook",
     express.raw({ type: "application/json" }),
     async (req, res) => {
+      const signature = req.header("stripe-signature");
+      if (!signature) return res.status(400).json({ error: "Missing Stripe signature" });
+
+      let event: Stripe.Event;
       try {
-        const signature = req.header("stripe-signature");
-        if (!signature) return res.status(400).json({ error: "Missing Stripe signature" });
-        const event = constructStripeEvent(req.body as Buffer, signature);
+        event = constructStripeEvent(req.body as Buffer, signature);
+      } catch (error) {
+        console.error("[Stripe webhook] signature rejected", error);
+        return res.status(400).json({ error: "Invalid webhook signature" });
+      }
+
+      try {
         if (await db.hasProcessedPaymentEvent(event.id)) return res.json({ received: true, duplicate: true });
         await handleStripeEvent(event);
         await db.recordPaymentEvent("stripe", event.id, event.type);
         return res.json({ received: true });
       } catch (error) {
-        console.error("[Stripe webhook] rejected", error);
-        return res.status(400).json({ error: "Invalid webhook" });
+        console.error("[Stripe webhook] processing failed", error);
+        return res.status(500).json({ error: "Webhook processing failed" });
       }
     },
   );

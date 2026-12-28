@@ -38,15 +38,25 @@ jobs:
       - name: 📦 Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: ✅ Run TypeScript, Lint, and Tests
+        run: |
+          pnpm check
+          pnpm lint
+          pnpm test
+
+      - name: 🏷️ Compute release version
+        id: version
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version")
+          TAG="v${APP_VERSION}-build.${GITHUB_RUN_NUMBER}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=ain-al-tajir-${TAG}.apk" >> "$GITHUB_OUTPUT"
+
       - name: ⚙️ Expo Prebuild (Generate Android Project)
         run: npx expo prebuild --platform android --clean
         env:
           CI: 1
-          EXPO_PUBLIC_APP_ID: "ZqLP4Hp4heLnQ5Qv8pMj5b"
-          EXPO_PUBLIC_OAUTH_PORTAL_URL: "https://manus.im"
-          EXPO_PUBLIC_OAUTH_SERVER_URL: "https://api.manus.im"
-          EXPO_PUBLIC_OWNER_OPEN_ID: "NzzzKHspJv2F57DD8S7yXr"
-          EXPO_PUBLIC_OWNER_NAME: "Moustafa mohamed"
+          EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || '' }}
 
       - name: 🐘 Setup Gradle
         uses: gradle/actions/setup-gradle@v3
@@ -58,6 +68,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon -x lint -x test
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
+          EXPO_PUBLIC_API_BASE_URL: ${{ vars.EXPO_PUBLIC_API_BASE_URL || secrets.EXPO_PUBLIC_API_BASE_URL || '' }}
 
       - name: 🔍 Locate and rename generated APK
         id: find_apk
@@ -67,13 +78,13 @@ jobs:
             RAW_APK=$(find android/app/build/outputs/apk -name "*.apk" | head -n 1)
           fi
           echo "Found raw APK at: $RAW_APK"
-          cp "$RAW_APK" "./ain-al-tajir-v1.0.5.apk"
-          echo "apk_path=./ain-al-tajir-v1.0.5.apk" >> $GITHUB_OUTPUT
+          cp "$RAW_APK" "./${{ steps.version.outputs.apk_name }}"
+          echo "apk_path=./${{ steps.version.outputs.apk_name }}" >> "$GITHUB_OUTPUT"
 
       - name: 🚀 Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ain-al-tajir-v1.0.5
+          name: ain-al-tajir-${{ steps.version.outputs.tag }}
           path: ${{ steps.find_apk.outputs.apk_path }}
           retention-days: 30
 
@@ -81,15 +92,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main'
         with:
-          tag_name: v1.0.5
-          name: "عين التاجر v1.0.5 (حل جذري لتجمد الشعار والدخول الفوري المستقل)"
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "عين التاجر ${{ steps.version.outputs.tag }}"
           body: |
-            تحديث شامل وحاسم لحل مشكلة التوقف عند الشعار واستقلالية التطبيق:
-            - إضافة قاطع زمني أصيل على مستوى أندرويد (Native Timeout 1.5s) يضمن إخفاء الشعار وانتقال الشاشة فوراً دون أي تعليق.
-            - إزالة أي حواجز تأخير في بدء التشغيل في AppReadyGate و EntryScreen.
-            - تسجيل ودخول محلي مستقل تماماً دون الحاجة لمنصة مانوس (Manus OAuth).
-            - زر الدخول السريع المباشر للنسخة التجريبية (Demo Mode).
-            - حزمة إنتاج مدمجة بالكامل تعمل مباشرة على أي هاتف أندرويد.
+            إصدار تلقائي لتطبيق عين التاجر (Android APK) بعد اجتياز فحوصات TypeScript وLint والاختبارات:
+            - نظام مصادقة مستقل بالبريد الإلكتروني وكلمة المرور مع دعم وضع التجربة (Demo Mode).
+            - إصلاحات أمنية وموثوقية في الخادم وقاعدة البيانات وبوابة الدفع.
           files: ${{ steps.find_apk.outputs.apk_path }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

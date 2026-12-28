@@ -12,10 +12,17 @@ export function getStripeClient() {
   return stripeClient;
 }
 
+export function resolvePaymentBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) throw new Error("Stripe Checkout configuration is incomplete");
+  const parsed = new URL(trimmed);
+  return parsed.origin;
+}
+
 export async function createStripeCheckout(request: CheckoutRequest): Promise<CheckoutResult> {
   if (!ENV.paymentReturnUrl) throw new Error("Stripe Checkout configuration is incomplete");
   const stripe = getStripeClient();
-  const baseUrl = ENV.paymentReturnUrl.replace(/\/$/, "");
+  const baseUrl = resolvePaymentBaseUrl(ENV.paymentReturnUrl);
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     line_items: [{
@@ -61,7 +68,7 @@ export async function scheduleStripeCancellation(providerSubscriptionId: string)
 
 export async function createStripeCustomerPortal(providerCustomerId: string) {
   if (!ENV.paymentReturnUrl) throw new Error("Stripe Customer Portal configuration is incomplete");
-  const baseUrl = ENV.paymentReturnUrl.replace(/\/$/, "");
+  const baseUrl = resolvePaymentBaseUrl(ENV.paymentReturnUrl);
   const session = await getStripeClient().billingPortal.sessions.create({
     customer: providerCustomerId,
     return_url: `${baseUrl}/module/subscription`,

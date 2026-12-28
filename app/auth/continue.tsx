@@ -6,14 +6,14 @@ import { ActivityIndicator, Text, View } from "react-native";
 import { ScreenContainer } from "@/components/screen-container";
 import { useAuth } from "@/hooks/use-auth";
 import { useApp } from "@/lib/app-context";
+import { isOfflineLocalUser } from "@/lib/local-account";
 import { trpc } from "@/lib/trpc";
-
-import { checkLocalTrialAccess } from "@/lib/local-account";
 
 export default function AuthContinueScreen() {
   const { isRTL } = useApp();
-  const { isAuthenticated, loading: authLoading } = useAuth();
-  const account = trpc.access.status.useQuery(undefined, { enabled: isAuthenticated, retry: false });
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
+  const isOfflineSession = isOfflineLocalUser(user);
+  const account = trpc.access.status.useQuery(undefined, { enabled: isAuthenticated && !isOfflineSession, retry: false });
 
   useEffect(() => {
     if (authLoading) return;
@@ -21,17 +21,23 @@ export default function AuthContinueScreen() {
       router.replace("/login" as never);
       return;
     }
+    if (isOfflineSession) {
+      router.replace("/(tabs)/dashboard" as never);
+      return;
+    }
     if (account.isLoading) return;
-    const kind = account.data?.access.kind;
-    if (kind === "branch_manager") {
+    const access = account.data?.access;
+    if (!access) return;
+    if (access.kind === "branch_manager") {
       router.replace("/branch-transfers" as never);
-    } else if (kind === "setup") {
+    } else if (access.kind === "setup") {
       router.replace("/onboarding" as never);
+    } else if (!access.hasAccess) {
+      router.replace("/module/subscription" as never);
     } else {
-      // For trial, paid, or offline/standalone mobile, route directly to dashboard!
       router.replace("/(tabs)/dashboard" as never);
     }
-  }, [account.data?.access.kind, account.isLoading, authLoading, isAuthenticated]);
+  }, [account.data?.access, account.isLoading, authLoading, isAuthenticated, isOfflineSession]);
 
   return (
     <ScreenContainer edges={["top", "bottom", "left", "right"]} className="items-center justify-center px-6">

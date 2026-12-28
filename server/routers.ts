@@ -1,7 +1,10 @@
-import { COOKIE_NAME } from "../shared/const.js";
+import { randomUUID } from "crypto";
+import { COOKIE_NAME, ONE_YEAR_MS } from "../shared/const.js";
 import { MERCHANT_MONTHLY_PLAN } from "../shared/payment";
 import * as db from "./db";
 import { getSessionCookieOptions } from "./_core/cookies";
+import { hashPassword, verifyPassword } from "./_core/password";
+import { sdk } from "./_core/sdk";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { getProviderAvailability } from "./payments/providers";
@@ -22,6 +25,12 @@ import { branchTransferOwnerReceiptNotification } from "../shared/branch-transfe
 import { dispatchInventoryReplenishmentPushNotifications } from "./inventory-replenishment-notifications";
 
 const pricingGoals = ["fast_sale", "balanced", "higher_margin"] as const;
+
+function sanitizePublicUser<T extends { passwordHash?: string | null }>(user: T | null | undefined) {
+  if (!user) return null;
+  const { passwordHash: _passwordHash, ...safeUser } = user;
+  return safeUser;
+}
 
 async function assertMerchantAccess(userId: number) {
   const [subscription, profile] = await Promise.all([db.getSubscriptionByUserId(userId), db.getMerchantProfileByUserId(userId)]);
@@ -118,7 +127,62 @@ export const appRouter = router({
   // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
   auth: router({
-    me: publicProcedure.query((opts) => opts.ctx.user),
+    me: publicProcedure.query((opts) => sanitizePublicUser(opts.ctx.user)),
+    register: publicProcedure
+      .input(z.object({
+        name: z.string().trim().min(2).max(191),
+        email: z.string().trim().email().max(320),
+        password: z.string().min(8).max(128),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const normalizedEmail = input.email.trim().toLowerCase();
+        const existing = await db.getUserByEmail(normalizedEmail);
+        if (existing) {
+          throw new TRPCError({ code: "CONFLICT", message: "An account with this email already exists" });
+        }
+        const passwordHash = await hashPassword(input.password);
+        const openId = `local_${randomUUID()}`;
+        const user = await db.createLocalAuthUser({
+          openId,
+          name: input.name.trim(),
+          email: normalizedEmail,
+          passwordHash,
+        });
+        const sessionToken = await sdk.createSessionToken(user.openId, {
+          name: user.name ?? "",
+          expiresInMs: ONE_YEAR_MS,
+        });
+        const cookieOptions = getSessionCookieOptions(ctx.req);
+        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+        return {
+          sessionToken,
+          user: sanitizePublicUser(user),
+        };
+      }),
+    login: publicProcedure
+      .input(z.object({
+        email: z.string().trim().email().max(320),
+        password: z.string().min(1).max(128),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const normalizedEmail = input.email.trim().toLowerCase();
+        const user = await db.getUserByEmail(normalizedEmail);
+        const valid = await verifyPassword(input.password, user?.passwordHash);
+        if (!user || !valid) {
+          throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid email or password" });
+        }
+        await db.upsertUser({ openId: user.openId, lastSignedIn: new Date() });
+        const sessionToken = await sdk.createSessionToken(user.openId, {
+          name: user.name ?? "",
+          expiresInMs: ONE_YEAR_MS,
+        });
+        const cookieOptions = getSessionCookieOptions(ctx.req);
+        ctx.res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+        return {
+          sessionToken,
+          user: sanitizePublicUser(user),
+        };
+      }),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
@@ -721,6 +785,10 @@ export const appRouter = router({
     }),
     invoices: protectedProcedure.query(({ ctx }) => db.listInvoicesByUserId(ctx.user.id)),
     createStripeCheckout: protectedProcedure.mutation(async ({ ctx }) => {
+      const existing = await db.getSubscriptionByUserId(ctx.user.id);
+      if (existing && hasPaidAccess(existing.status)) {
+        throw new TRPCError({ code: "CONFLICT", message: "An active subscription already exists for this account" });
+      }
       const result = await createStripeCheckout({ userId: ctx.user.id, email: ctx.user.email });
       await db.upsertSubscription({
         userId: ctx.user.id,
